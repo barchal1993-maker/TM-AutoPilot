@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">TM AutoPilot</string>
+    <string name="service_description">Wykrywa przycisk „Wyślij Wszystkie” w Truck Manager i naciska go automatycznie.</string>
+</resources>
