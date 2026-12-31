@@ -1,0 +1,325 @@
+
+name: Generate and Build TM AutoPilot
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/generate.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Generate Android project
+        shell: bash
+        run: |
+          mkdir -p app/src/main/java/pl/tmautopilot/android
+          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/res/values
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "TM-AutoPilot"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "pl.tmautopilot.android"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "pl.tmautopilot.android"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
+                  android:label="TM AutoPilot"
+                  android:allowBackup="false">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".TruckAutomationService"
+                      android:label="TM AutoPilot"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+                      android:exported="false">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService"/>
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config"/>
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/xml/accessibility_service_config.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canRetrieveWindowContent="true"
+              android:notificationTimeout="200"
+              android:description="@string/service_description"/>
+          EOF
+
+          cat > app/src/main/res/values/strings.xml <<'EOF'
+          <resources>
+              <string name="service_description">TM AutoPilot automation service</string>
+          </resources>
+          EOF
+
+          cat > app/src/main/java/pl/tmautopilot/android/MainActivity.kt <<'EOF'
+          package pl.tmautopilot.android
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val layout = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setPadding(30, 30, 30, 30)
+                  }
+
+                  val title = TextView(this).apply {
+                      text = "TM AutoPilot"
+                      textSize = 28f
+                  }
+
+                  val info = TextView(this).apply {
+                      text = "Automatyzacja Truck Manager\\n\\nNajpierw włącz usługę dostępności. Automat jest domyślnie wyłączony."
+                      textSize = 17f
+                      setPadding(0, 25, 0, 25)
+                  }
+
+                  val settings = Button(this).apply {
+                      text = "Ustawienia dostępności"
+                      setOnClickListener {
+                          startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                      }
+                  }
+
+                  val toggle = Button(this).apply {
+                      text = if (Automation.enabled) "Zatrzymaj automat" else "Uruchom automat"
+                      setOnClickListener {
+                          Automation.enabled = !Automation.enabled
+                          text = if (Automation.enabled) "Zatrzymaj automat" else "Uruchom automat"
+                      }
+                  }
+
+                  layout.addView(title)
+                  layout.addView(info)
+                  layout.addView(settings)
+                  layout.addView(toggle)
+                  setContentView(layout)
+              }
+          }
+
+          object Automation {
+              @Volatile var enabled = false
+          }
+          EOF
+
+          cat > app/src/main/java/pl/tmautopilot/android/TruckAutomationService.kt <<'EOF'
+          package pl.tmautopilot.android
+
+          import android.accessibilityservice.AccessibilityService
+          import android.view.accessibility.AccessibilityEvent
+          import android.view.accessibility.AccessibilityNodeInfo
+
+          class TruckAutomationService : AccessibilityService() {
+              private var lastClick = 0L
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+                  if (!Automation.enabled) return
+
+                  val now = System.currentTimeMillis()
+                  if (now - lastClick < 30000L) return
+
+                  val root = rootInActiveWindow ?: return
+                  try {
+                      val texts = mutableListOf<String>()
+                      collectTexts(root, texts)
+
+                      if (texts.none { it.trim().equals("Bezczynny", true) }) return
+
+                      val target = findButton(root) ?: return
+                      val clickable = findClickable(target)
+                      if (clickable != null) {
+                          if (clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                              lastClick = now
+                          }
+                          clickable.recycle()
+                      }
+                      target.recycle()
+                  } finally {
+                      root.recycle()
+                  }
+              }
+
+              private fun collectTexts(
+                  node: AccessibilityNodeInfo,
+                  result: MutableList<String>
+              ) {
+                  node.text?.toString()?.let { result.add(it) }
+                  node.contentDescription?.toString()?.let { result.add(it) }
+
+                  for (i in 0 until node.childCount) {
+                      val child = node.getChild(i) ?: continue
+                      collectTexts(child, result)
+                      child.recycle()
+                  }
+              }
+
+              private fun findButton(
+                  node: AccessibilityNodeInfo
+              ): AccessibilityNodeInfo? {
+                  val label = node.text?.toString()?.trim()
+                  val description = node.contentDescription?.toString()?.trim()
+
+                  if (label.equals("Wyślij Wszystkie", true) ||
+                      description.equals("Wyślij Wszystkie", true)) {
+                      return AccessibilityNodeInfo.obtain(node)
+                  }
+
+                  for (i in 0 until node.childCount) {
+                      val child = node.getChild(i) ?: continue
+                      val found = findButton(child)
+                      child.recycle()
+                      if (found != null) return found
+                  }
+                  return null
+              }
+
+              private fun findClickable(
+                  node: AccessibilityNodeInfo
+              ): AccessibilityNodeInfo? {
+                  var current = AccessibilityNodeInfo.obtain(node)
+                  repeat(8) {
+                      if (current.isClickable) return current
+                      val parent = current.parent ?: return current
+                      current.recycle()
+                      current = parent
+                  }
+                  return current
+              }
+
+              override fun onInterrupt() {}
+          }
+          EOF
+
+          cat > README_PL.md <<'EOF'
+          # TM AutoPilot
+
+          Aplikacja pomocnicza dla Androida.
+
+          Automat jest domyślnie wyłączony.
+          Po włączeniu szuka dokładnego przycisku
+          "Wyślij Wszystkie", gdy widoczny jest status
+          "Bezczynny".
+
+          Automatyzacja wymaga, aby Truck Manager
+          udostępniał tekst przycisków usłudze dostępności.
+          EOF
+
+      - name: Save generated project
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add settings.gradle.kts build.gradle.kts gradle.properties app README_PL.md
+          git commit -m "Generate complete TM AutoPilot Android project" || echo "No changes"
+          git push
+
+      - name: Build APK
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TM-AutoPilot-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
