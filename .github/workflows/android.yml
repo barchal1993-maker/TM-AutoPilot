@@ -1,31 +1,50 @@
 
-
-name: Truck Automation APK
+name: TM AutoPilot Android Build
 
 on:
-  push:
-    branches: [ "main" ]
   workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
+          distribution: temurin
           java-version: '17'
-          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Check project files
+        run: |
+          echo "Repository contents:"
+          ls -la
+          echo "App directory:"
+          if [ -d app ]; then
+            find app -maxdepth 4 -type f
+          else
+            echo "ERROR: app directory is missing."
+            exit 1
+          fi
 
       - name: Build APK
-        run: gradle assembleDebug
+        run: gradle --no-daemon :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Truck-Automation-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: TM-AutoPilot-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
